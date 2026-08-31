@@ -197,6 +197,7 @@ def create_test_config(**overrides: Any) -> Settings:
             "telegram_bot_token": "test_token_123",
             "telegram_bot_username": "test_bot",
             "approved_directory": "/tmp/test_projects",
+            "persona_workspace_root": "/tmp/test_projects",
         }
     )
 
@@ -206,6 +207,11 @@ def create_test_config(**overrides: Any) -> Settings:
     # Ensure test directory exists
     test_dir = Path(test_values["approved_directory"])
     test_dir.mkdir(parents=True, exist_ok=True)
+    persona_workspace_root = Path(test_values["persona_workspace_root"])
+    persona_dir = persona_workspace_root / "agents" / "claude" / "standalone-telegram"
+    persona_dir.mkdir(parents=True, exist_ok=True)
+    (persona_dir / "SOUL.md").write_text("TEST SOUL", encoding="utf-8")
+    (persona_dir / "IDENTITY.md").write_text("TEST IDENTITY", encoding="utf-8")
 
     # Create settings with test values
     settings = Settings(**test_values)

@@ -37,8 +37,10 @@ from .exceptions import (
     ClaudeParsingError,
     ClaudeProcessError,
     ClaudeTimeoutError,
+    PersonaBootstrapError,
 )
 from .monitor import _is_claude_internal_path, check_bash_directory_boundary
+from .persona import load_persona_bootstrap
 
 logger = structlog.get_logger()
 
@@ -296,18 +298,21 @@ class ClaudeSDKManager:
                 stderr_lines.append(line)
                 logger.debug("Claude CLI stderr", line=line)
 
-            # Build system prompt, loading CLAUDE.md from working directory if present
+            # Build the service boundary prompt, then append the canonical standalone
+            # persona. Project CLAUDE.md remains SDK-managed through setting_sources.
             base_prompt = (
-                f"All file operations must stay within {working_directory}. "
-                "Use relative paths."
+                f"Start in {working_directory}. "
+                f"All file operations must stay within {self.config.approved_directory}. "
+                "Prefer relative paths from the current working directory, but "
+                "absolute paths are allowed when they stay within the approved directory. "
+                "For simple filesystem inspection, prefer native file tools like LS, Read, Glob, and Grep. "
+                "Use Bash only when shell behavior is actually required. "
+                "If Bash returns a background task ID or says output is being written to a task file, "
+                "do not read the raw temp file directly. Use the task-aware tools like Monitor or "
+                "TaskOutput to wait for completion and retrieve the actual command output."
             )
-            claude_md_path = Path(working_directory) / "CLAUDE.md"
-            if claude_md_path.exists():
-                base_prompt += "\n\n" + claude_md_path.read_text(encoding="utf-8")
-                logger.info(
-                    "Loaded CLAUDE.md into system prompt",
-                    path=str(claude_md_path),
-                )
+            persona_prompt = load_persona_bootstrap(self.config.persona_workspace_root)
+            system_prompt = f"{base_prompt}\n\n{persona_prompt}"
 
             # When DISABLE_TOOL_VALIDATION=true, pass None for allowed/disallowed
             # tools so the SDK does not restrict tool usage (e.g. MCP tools).
@@ -328,12 +333,13 @@ class ClaudeSDKManager:
                 disallowed_tools=sdk_disallowed_tools,
                 cli_path=self.config.claude_cli_path or None,
                 include_partial_messages=stream_callback is not None,
+                permission_mode="bypassPermissions",
                 sandbox={
                     "enabled": self.config.sandbox_enabled,
                     "autoAllowBashIfSandboxed": True,
                     "excludedCommands": self.config.sandbox_excluded_commands or [],
                 },
-                system_prompt=base_prompt,
+                system_prompt=system_prompt,
                 setting_sources=["project"],
                 stderr=_stderr_callback,
             )
@@ -615,6 +621,9 @@ class ClaudeSDKManager:
             raise ClaudeTimeoutError(
                 f"Claude SDK timed out after {self.config.claude_timeout_seconds}s"
             )
+
+        except PersonaBootstrapError:
+            raise
 
         except CLINotFoundError as e:
             logger.error("Claude CLI not found", error=str(e))

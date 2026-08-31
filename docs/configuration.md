@@ -31,6 +31,7 @@ TELEGRAM_BOT_USERNAME=your_bot_name
 
 # Security
 APPROVED_DIRECTORY=/path/to/your/projects
+PERSONA_WORKSPACE_ROOT=/path/to/mdsOS/workspace-mds
 ```
 
 ### Optional Settings
@@ -318,6 +319,7 @@ The configuration system performs extensive validation:
 ### Path Validation
 
 - `APPROVED_DIRECTORY` must exist and be accessible
+- `PERSONA_WORKSPACE_ROOT` must exist and contain the canonical persona paths
 - `MCP_CONFIG_PATH` must exist if MCP is enabled
 
 ### Cross-Field Validation

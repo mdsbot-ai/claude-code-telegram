@@ -45,6 +45,12 @@ class Settings(BaseSettings):
 
     # Security
     approved_directory: Path = Field(..., description="Base directory for projects")
+    persona_workspace_root: Path = Field(
+        ...,
+        description=(
+            "Workspace root containing the canonical standalone Claude persona files"
+        ),
+    )
     allowed_users: Optional[List[int]] = Field(
         None, description="Allowed Telegram user IDs"
     )
@@ -360,19 +366,21 @@ class Settings(BaseSettings):
             return [str(tool) for tool in v]
         return v  # type: ignore[no-any-return]
 
-    @field_validator("approved_directory")
+    @field_validator("approved_directory", "persona_workspace_root")
     @classmethod
-    def validate_approved_directory(cls, v: Any) -> Path:
-        """Ensure approved directory exists and is absolute."""
+    def validate_directory_path(cls, v: Any) -> Path:
+        """Ensure configured directory paths exist and resolve absolutely."""
         if isinstance(v, str):
             v = Path(v)
 
-        path = v.resolve()
-        if not path.exists():
-            raise ValueError(f"Approved directory does not exist: {path}")
-        if not path.is_dir():
-            raise ValueError(f"Approved directory is not a directory: {path}")
-        return path  # type: ignore[no-any-return]
+        resolved_path = v.resolve()
+        if not resolved_path.exists():
+            raise ValueError(f"Configured directory does not exist: {resolved_path}")
+        if not resolved_path.is_dir():
+            raise ValueError(
+                f"Configured directory is not a directory: {resolved_path}"
+            )
+        return resolved_path  # type: ignore[no-any-return]
 
     @field_validator("mcp_config_path", mode="before")
     @classmethod

@@ -20,6 +20,7 @@ def test_settings_validation_required_fields(monkeypatch):
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_BOT_USERNAME", raising=False)
     monkeypatch.delenv("APPROVED_DIRECTORY", raising=False)
+    monkeypatch.delenv("PERSONA_WORKSPACE_ROOT", raising=False)
 
     with pytest.raises(ValidationError) as exc_info:
         Settings(_env_file=None)
@@ -29,6 +30,7 @@ def test_settings_validation_required_fields(monkeypatch):
     assert "telegram_bot_token" in required_fields
     assert "telegram_bot_username" in required_fields
     assert "approved_directory" in required_fields
+    assert "persona_workspace_root" in required_fields
 
 
 def test_settings_with_valid_data(tmp_path):
@@ -120,6 +122,19 @@ def test_approved_directory_validation_not_directory(tmp_path):
         )
 
     assert "not a directory" in str(exc_info.value)
+
+
+def test_persona_workspace_root_validation_nonexistent(tmp_path):
+    """Persona workspace root must resolve to an existing directory."""
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(
+            telegram_bot_token="test_token",
+            telegram_bot_username="test_bot",
+            approved_directory=tmp_path,
+            persona_workspace_root=tmp_path / "missing-workspace",
+        )
+
+    assert "does not exist" in str(exc_info.value)
 
 
 def test_auth_token_validation():

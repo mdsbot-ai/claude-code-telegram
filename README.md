@@ -76,6 +76,7 @@ cp .env.example .env
 TELEGRAM_BOT_TOKEN=1234567890:ABC-DEF1234ghIkl-zyx57W2v1u123ew11
 TELEGRAM_BOT_USERNAME=my_claude_bot
 APPROVED_DIRECTORY=/Users/yourname/projects
+PERSONA_WORKSPACE_ROOT=/Users/yourname/mdsOS/workspace-mds
 ALLOWED_USERS=123456789  # Your Telegram user ID
 ```
 
@@ -222,6 +223,7 @@ Enable with `ENABLE_API_SERVER=true` and `ENABLE_SCHEDULER=true`. See [docs/setu
 TELEGRAM_BOT_TOKEN=...           # From @BotFather
 TELEGRAM_BOT_USERNAME=...        # Your bot's username
 APPROVED_DIRECTORY=...           # Base directory for project access
+PERSONA_WORKSPACE_ROOT=...       # Root containing canonical persona files
 ALLOWED_USERS=123456789          # Comma-separated Telegram user IDs
 ```
 

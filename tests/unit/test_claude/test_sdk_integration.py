@@ -16,6 +16,8 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import StreamEvent
 
+from src.claude.exceptions import PersonaBootstrapError
+from src.claude.persona import load_persona_bootstrap
 from src.claude.sdk_integration import (
     ClaudeResponse,
     ClaudeSDKManager,
@@ -518,6 +520,7 @@ class TestClaudeSandboxSettings:
             "autoAllowBashIfSandboxed": True,
             "excludedCommands": ["git", "npm"],
         }
+        assert opts.permission_mode == "bypassPermissions"
 
     async def test_system_prompt_set_with_working_directory(
         self, sdk_manager, tmp_path
@@ -1112,8 +1115,8 @@ class TestSessionIdFallback:
         assert response.session_id == "input-session-id"
 
 
-class TestClaudeMdLoading:
-    """Tests for CLAUDE.md loading from working directory."""
+class TestProjectSettingsLoading:
+    """Tests for project settings remaining SDK-managed and single-loaded."""
 
     @pytest.fixture
     def config(self, tmp_path):
@@ -1127,8 +1130,8 @@ class TestClaudeMdLoading:
     def sdk_manager(self, config):
         return ClaudeSDKManager(config)
 
-    async def test_claude_md_appended_to_system_prompt(self, sdk_manager, tmp_path):
-        """CLAUDE.md content is appended to system prompt when present."""
+    async def test_claude_md_not_manually_appended(self, sdk_manager, tmp_path):
+        """CLAUDE.md remains project context without prompt duplication."""
         claude_md = tmp_path / "CLAUDE.md"
         claude_md.write_text("# Project Rules\nAlways use type hints.")
 
@@ -1145,13 +1148,14 @@ class TestClaudeMdLoading:
             await sdk_manager.execute_command(prompt="test", working_directory=tmp_path)
 
         opts = captured[0]
-        assert "# Project Rules" in opts.system_prompt
-        assert "Always use type hints." in opts.system_prompt
+        assert "# Project Rules" not in opts.system_prompt
+        assert "Always use type hints." not in opts.system_prompt
+        assert opts.setting_sources == ["project"]
 
     async def test_system_prompt_unchanged_without_claude_md(
         self, sdk_manager, tmp_path
     ):
-        """System prompt is just the base when no CLAUDE.md exists."""
+        """System prompt contains the service boundary and canonical persona."""
         captured: list = []
         mock_factory = _mock_client_factory(
             _make_assistant_message("ok"),
@@ -1165,7 +1169,15 @@ class TestClaudeMdLoading:
             await sdk_manager.execute_command(prompt="test", working_directory=tmp_path)
 
         opts = captured[0]
-        assert "Use relative paths." in opts.system_prompt
+        assert "relative paths" in opts.system_prompt
+        assert "TEST SOUL" in opts.system_prompt
+        assert "TEST IDENTITY" in opts.system_prompt
+        assert opts.system_prompt.index(
+            "All file operations"
+        ) < opts.system_prompt.index("TEST SOUL")
+        assert opts.system_prompt.index("TEST SOUL") < opts.system_prompt.index(
+            "TEST IDENTITY"
+        )
         assert "# Project Rules" not in opts.system_prompt
 
     async def test_setting_sources_includes_project(self, sdk_manager, tmp_path):
@@ -1184,3 +1196,99 @@ class TestClaudeMdLoading:
 
         opts = captured[0]
         assert opts.setting_sources == ["project"]
+
+
+class TestPersonaBootstrap:
+    """Tests for canonical standalone persona loading."""
+
+    def test_loads_both_sources_once_and_in_order(self, tmp_path):
+        prompt = load_persona_bootstrap(tmp_path)
+
+        assert prompt.count("TEST SOUL") == 1
+        assert prompt.count("TEST IDENTITY") == 1
+        assert prompt.index("TEST SOUL") < prompt.index("TEST IDENTITY")
+        assert prompt.count("[STANDALONE_CLAUDE_SOUL ") == 1
+        assert prompt.count("[STANDALONE_CLAUDE_IDENTITY ") == 1
+
+    def test_missing_persona_fails_with_stable_code(self, tmp_path):
+        persona_path = (
+            tmp_path / "agents" / "claude" / "standalone-telegram" / "IDENTITY.md"
+        )
+        persona_path.unlink()
+
+        with pytest.raises(PersonaBootstrapError) as exc_info:
+            load_persona_bootstrap(tmp_path)
+
+        assert exc_info.value.code == "persona_bootstrap_missing"
+        assert exc_info.value.source_relative_path.endswith("IDENTITY.md")
+
+    async def test_sdk_preserves_visible_missing_persona_code(self, tmp_path):
+        persona_path = (
+            tmp_path / "agents" / "claude" / "standalone-telegram" / "SOUL.md"
+        )
+        persona_path.unlink()
+        config = Settings(
+            telegram_bot_token="test:token",
+            telegram_bot_username="test_bot",
+            approved_directory=tmp_path,
+            persona_workspace_root=tmp_path,
+        )
+        manager = ClaudeSDKManager(config)
+
+        with pytest.raises(PersonaBootstrapError) as exc_info:
+            await manager.execute_command(prompt="test", working_directory=tmp_path)
+
+        assert str(exc_info.value).startswith("persona_bootstrap_missing:")
+
+    def test_unreadable_persona_fails_with_stable_code(self, tmp_path):
+        original_read_text = Path.read_text
+
+        def guarded_read_text(persona_path, *args, **kwargs):
+            if persona_path.name == "IDENTITY.md":
+                raise PermissionError("denied")
+            return original_read_text(persona_path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", new=guarded_read_text):
+            with pytest.raises(PersonaBootstrapError) as exc_info:
+                load_persona_bootstrap(tmp_path)
+
+        assert exc_info.value.code == "persona_bootstrap_missing"
+
+    def test_symlink_escape_fails_outside_workspace(self, tmp_path):
+        workspace = tmp_path / "workspace"
+        persona_dir = workspace / "agents" / "claude" / "standalone-telegram"
+        persona_dir.mkdir(parents=True)
+        (persona_dir / "SOUL.md").write_text("SOUL", encoding="utf-8")
+        outside_identity = tmp_path / "outside-identity.md"
+        outside_identity.write_text("IDENTITY", encoding="utf-8")
+        (persona_dir / "IDENTITY.md").symlink_to(outside_identity)
+
+        with pytest.raises(PersonaBootstrapError) as exc_info:
+            load_persona_bootstrap(workspace)
+
+        assert exc_info.value.code == "persona_bootstrap_outside_workspace"
+
+    def test_logs_relative_receipts_without_contents_or_absolute_paths(self, tmp_path):
+        with patch("src.claude.persona.logger") as mock_logger:
+            load_persona_bootstrap(tmp_path)
+
+        assert mock_logger.info.call_count == 2
+        logged_text = " ".join(str(call) for call in mock_logger.info.mock_calls)
+        assert str(tmp_path) not in logged_text
+        assert "TEST SOUL" not in logged_text
+        assert "TEST IDENTITY" not in logged_text
+
+        expected_hashes = {
+            "a27cd712d9495ee21727e44d29a7a28371b0af04b1d561953ba50202c524ffb6",
+            "6c801f5dcd1305572fcb34001c5345677f7c90d699e41afe205cfef93e50548b",
+        }
+        actual_hashes = set()
+
+        for call in mock_logger.info.call_args_list:
+            metadata = call.kwargs
+            assert metadata["source_relative_path"].startswith("agents/claude/")
+            assert metadata["character_count"] > 0
+            assert len(metadata["content_sha256"]) == 64
+            actual_hashes.add(metadata["content_sha256"])
+
+        assert actual_hashes == expected_hashes
